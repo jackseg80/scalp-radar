@@ -1125,14 +1125,26 @@ bash scripts/backup_db.sh
 ls -lh data/backups/
 ```
 
-### Installer le cron backup (Linux prod — 1x/jour à 3h00)
+Les backups sont compressés (`.db.gz`, ~300 Mo) et conservés 7 jours.
+
+### Restaurer un backup
+
+```bash
+cd ~/scalp-radar
+docker compose stop backend          # arrêt du bot : DB non verrouillée
+gunzip -c data/backups/scalp_radar_YYYYMMDD.db.gz > data/scalp_radar.db
+rm -f data/scalp_radar.db-wal data/scalp_radar.db-shm
+docker compose start backend
+```
+
+### Installer le cron backup (Linux prod — 1x/jour à 2h00)
 
 ```bash
 # Ouvrir le crontab
 crontab -e
 
 # Ajouter cette ligne (adapter le chemin)
-0 3 * * * cd ~/scalp-radar && bash scripts/backup_db.sh >> logs/backup.log 2>&1
+0 2 * * * cd ~/scalp-radar && bash scripts/backup_db.sh >> logs/backup.log 2>&1
 
 # Vérifier
 crontab -l | grep backup
