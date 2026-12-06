@@ -6,6 +6,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { useApi } from '../hooks/useApi'
 import { useStrategyContext } from '../contexts/StrategyContext'
 import { formatPrice } from '../utils/format'
+import { getLiveStrategyNames } from '../utils/executorStatus'
 import CollapsibleCard from './CollapsibleCard'
 import EnhancedEquityCurve from './EnhancedEquityCurve'
 import DrawdownChart from './DrawdownChart'
@@ -127,8 +128,9 @@ function LiveJournal({ period, wsData }) {
   // Le contexte global prime sur le dropdown local
   const effectiveStrategy = strategyFilter || strategy || null
 
-  // Stratégies autorisées par le selector (= réellement LIVE, exclut paper)
-  const allowedStrategies = wsData?.executor?.selector?.allowed_strategies || []
+  // Stratégies avec un executor réel (le selector ne suffit pas : il peut
+  // exclure une stratégie dont l'executor continue de trader en autonome).
+  const liveStrategyNames = getLiveStrategyNames(wsData?.executor)
 
   // Détecter les stratégies live disponibles depuis les trades
   const { data: tradesData } = useApi(`/api/journal/live-trades?period=all&limit=500`, 60000)
@@ -137,11 +139,11 @@ function LiveJournal({ period, wsData }) {
     return [...new Set(trades.map(t => t.strategy_name).filter(Boolean))].sort()
   }, [tradesData])
 
-  // Hotfix 63d : filtrer le dropdown aux seules stratégies LIVE (intersection)
+  // Union : stratégies avec des trades live (y compris historiques) + celles
+  // dont l'executor tourne encore. Ne pas se baser sur le selector.
   const filteredLiveStrategies = useMemo(() => {
-    if (!allowedStrategies.length) return liveStrategies
-    return liveStrategies.filter(s => allowedStrategies.includes(s))
-  }, [liveStrategies, allowedStrategies])
+    return [...new Set([...liveStrategies, ...liveStrategyNames])].sort()
+  }, [liveStrategies, liveStrategyNames])
 
   // Si 1 seule stratégie LIVE et aucun filtre explicite → la forcer implicitement
   // Évite que "Toutes" agrège les trades paper avec les trades live

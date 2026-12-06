@@ -5,6 +5,7 @@
 import { useMemo } from 'react'
 import { useApi } from '../hooks/useApi'
 import { useStrategyContext } from '../contexts/StrategyContext'
+import { getLiveStrategyNames } from '../utils/executorStatus'
 import ActivePositions from './ActivePositions'
 import CollapsibleCard from './CollapsibleCard'
 import EnhancedEquityCurve from './EnhancedEquityCurve'
@@ -80,13 +81,14 @@ export default function OverviewPage({ wsData }) {
   const ddRatio = Math.min(100, Math.max(0, (currentDD / killSwitchLimit) * 100))
   const isNearKill = ddRatio > 70
 
-  // Hotfix 63d : filtrer les endpoints live aux seules stratégies LIVE
-  const allowedLive = wsData?.executor?.selector?.allowed_strategies || []
-  const liveStratQ = allowedLive.length === 1
-    ? `?strategy=${encodeURIComponent(allowedLive[0])}`
+  // Filtrer les endpoints live aux stratégies réellement exécutées.
+  // Ne pas utiliser le selector : il peut exclure un executor toujours actif.
+  const liveStrategies = getLiveStrategyNames(wsData?.executor)
+  const liveStratQ = liveStrategies.length === 1
+    ? `?strategy=${encodeURIComponent(liveStrategies[0])}`
     : ''
-  const liveStratAmp = allowedLive.length === 1
-    ? `&strategy=${encodeURIComponent(allowedLive[0])}`
+  const liveStratAmp = liveStrategies.length === 1
+    ? `&strategy=${encodeURIComponent(liveStrategies[0])}`
     : ''
 
   // Data fetching — filtrés par stratégie LIVE
@@ -102,7 +104,7 @@ export default function OverviewPage({ wsData }) {
   const events = eventsData?.events || []
 
   // Stratégie LIVE pour les composants enfants (equity, drawdown)
-  const liveStrategy = allowedLive.length === 1 ? allowedLive[0] : null
+  const liveStrategy = liveStrategies.length === 1 ? liveStrategies[0] : null
 
   // Top 3 / Bottom 3
   const { top3, bottom3 } = useMemo(() => {
@@ -115,7 +117,7 @@ export default function OverviewPage({ wsData }) {
     }
   }, [perAssetData])
 
-  // Strategies table (allowedLive déjà défini plus haut)
+  // Strategies table (liveStrategies déjà défini plus haut)
   const rows = useMemo(() => {
     const strategies = wsData?.strategies || {}
     const gridPositions = wsData?.grid_state?.grid_positions || {}
@@ -128,10 +130,10 @@ export default function OverviewPage({ wsData }) {
       const strat = strategies[name] || {}
       const realizedPnl = strat.net_pnl || 0
       const totalPnl = realizedPnl + totalUpnl
-      const isLive = allowedLive.includes(name)
+      const isLive = liveStrategies.includes(name)
       return { name, assetsCount, totalLevelsOpen, totalPnl, totalMargin, isLive }
     })
-  }, [wsData?.strategies, wsData?.grid_state?.grid_positions, allowedLive])
+  }, [wsData?.strategies, wsData?.grid_state?.grid_positions, liveStrategies])
 
   return (
     <>

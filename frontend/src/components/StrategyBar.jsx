@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect, useRef } from 'react'
 import { useStrategyContext } from '../contexts/StrategyContext'
+import { getLiveStrategyNames } from '../utils/executorStatus'
 
 const STORAGE_KEY = 'strategy-bar-order'
 
@@ -11,7 +12,8 @@ export default function StrategyBar({ wsData }) {
   const [dragOver, setDragOver] = useState(null)
   const dragSrc = useRef(null)
 
-  const allowedLive = wsData?.executor?.selector?.allowed_strategies || []
+  // Stratégies avec un executor réel (pas seulement autorisées par le selector)
+  const liveStrategies = getLiveStrategyNames(wsData?.executor)
 
   const rawStrategies = useMemo(() => {
     const names = Object.keys(wsData?.strategies || {})
@@ -84,7 +86,7 @@ export default function StrategyBar({ wsData }) {
         Overview
       </button>
       {order.map(name => {
-        const isLive = allowedLive.includes(name)
+        const isLive = liveStrategies.includes(name)
         return (
           <button
             key={name}

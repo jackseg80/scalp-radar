@@ -5,7 +5,7 @@
  *
  * Cas d'affichage :
  *  - executor absent           → SIMULATION ONLY
- *  - executor.mode === 'paper' → PAPER ONLY (stratégie paper sélectionnée)
+ *  - executor.mode === 'paper' → PAPER ONLY (aucun executor live pour cette stratégie)
  *  - executor.enabled === true → LIVE (mode normal)
  *  - executor.enabled === false && !mode → OFF (executor inactif)
  *
@@ -17,6 +17,7 @@ import { useStrategyContext } from '../contexts/StrategyContext'
 import Tooltip from './Tooltip'
 import KillSwitchBar from './KillSwitchBar'
 import { formatPrice } from '../utils/format'
+import { getLiveStrategyNames, getPendingEntries } from '../utils/executorStatus'
 
 const STORAGE_KEY = 'scalp-radar-collapse-executor-positions'
 
@@ -69,10 +70,20 @@ export default function ExecutorPanel({ wsData }) {
   // Solde Bitget réel en priorité, fallback sur capital initial configuré
   const balance = executor.exchange_balance ?? rm?.initial_capital
 
-  // Stratégies paper (pour résumé en mode overview)
+  // Stratégies paper (pour résumé en mode overview).
+  // Utiliser les executors réels, pas le selector : une stratégie peut être
+  // exclue du selector tout en continuant à trader en autonome.
   const allStrategyNames = Object.keys(wsData?.strategies || {})
-  const liveStrats = selector?.allowed_strategies || []
+  const liveStrats = getLiveStrategyNames(executor)
   const paperStrats = allStrategyNames.filter(s => !liveStrats.includes(s))
+  const selectorAllowed = (selector?.allowed_strategies || []).includes(strategyFilter)
+  const selectorExcludesLiveStrategy = Boolean(
+    strategyFilter && isLive && selector && !selectorAllowed,
+  )
+  const pending = getPendingEntries(executor)
+  const liveNotSelected = liveStrats.filter(
+    s => !(selector?.allowed_strategies || []).includes(s),
+  )
 
   // Kill Switch Stratégie (Mission 2026-03-07)
   const stratDD = rm?.drawdown_pct ?? 0
@@ -100,6 +111,20 @@ export default function ExecutorPanel({ wsData }) {
             </span>
           </Tooltip>
         </div>
+        {selectorExcludesLiveStrategy && (
+          <StatusRow
+            label="Sélection adaptive"
+            value="hors liste — live autonome"
+            color="var(--yellow)"
+          />
+        )}
+        {!strategyFilter && liveNotSelected.length > 0 && (
+          <StatusRow
+            label="Hors sélection adaptive"
+            value={`${liveNotSelected.join(', ')} (live)`}
+            color="var(--yellow)"
+          />
+        )}
         <StatusRow
           label="Connexion"
           value={connected ? 'connecté' : 'déconnecté'}
@@ -143,6 +168,15 @@ export default function ExecutorPanel({ wsData }) {
         {rm?.total_orders != null && rm.total_orders > 0 && (
           <StatusRow label="Ordres passés" value={rm.total_orders} />
         )}
+        {pending.count > 0 && (
+          <>
+            <StatusRow label="Ordres en attente" value={pending.count} color="var(--yellow)" />
+            <StatusRow
+              label="Marge engagée"
+              value={`${Number(pending.margin).toFixed(2)} USDT`}
+            />
+          </>
+        )}
         {rm?.kill_switch && (
           <Tooltip content="Trading stoppé : perte session ≥ 5% du capital" inline={false}>
             <div className="badge badge-stopped" style={{ textAlign: 'center', marginTop: 4, padding: '6px 8px' }}>
@@ -152,25 +186,30 @@ export default function ExecutorPanel({ wsData }) {
         )}
       </div>
 
-      {/* Selector — stratégies autorisées en live */}
-      {selector && (
-        <div style={{ marginBottom: (paperStrats.length > 0 || positions.length > 0) ? 12 : 0 }}>
-          <div className="text-xs muted" style={{ marginBottom: 4 }}>Stratégies live autorisées</div>
-          {selector.allowed_strategies && selector.allowed_strategies.length > 0 ? (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-              {selector.allowed_strategies.map((s) => (
-                <span key={s} className="badge badge-active" style={{ fontSize: 10, padding: '2px 8px' }}>
-                  {s}
-                </span>
-              ))}
+      {/* Executors live réels + état du selector */}
+      <div style={{ marginBottom: (paperStrats.length > 0 || positions.length > 0) ? 12 : 0 }}>
+        <div className="text-xs muted" style={{ marginBottom: 4 }}>Executors live</div>
+        {liveStrats.length > 0 ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {liveStrats.map((s) => (
+              <span key={s} className="badge badge-active" style={{ fontSize: 10, padding: '2px 8px' }}>
+                {s}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <span className="text-xs muted">aucun</span>
+        )}
+        {selector && (
+          <Tooltip content="L'AdaptiveSelector est un filtre de performance. Il ne désactive pas un executor déjà lancé : celui-ci peut continuer ses entrées autonomes.">
+            <div className="text-xs muted" style={{ marginTop: 6 }}>
+              Sélection adaptive : {(selector.allowed_strategies || []).length > 0
+                ? selector.allowed_strategies.join(', ')
+                : 'aucune'}
             </div>
-          ) : (
-            <Tooltip content="L'adaptive selector attend 3+ trades simulés profitables avant d'autoriser une stratégie en live">
-              <span className="text-xs muted">aucune (en évaluation)</span>
-            </Tooltip>
-          )}
-        </div>
-      )}
+          </Tooltip>
+        )}
+      </div>
 
       {/* Stratégies paper (visible en mode overview quand des stratégies paper tournent) */}
       {paperStrats.length > 0 && (
@@ -247,7 +286,7 @@ function PaperOnlyPanel({ executor }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div className="flex-between" style={{ marginBottom: 2 }}>
           <span className="text-xs muted">Mode</span>
-          <Tooltip content="Cette stratégie tourne en paper trading (simulation). Pas d'ordres réels.">
+          <Tooltip content="Aucun executor live n'est actif pour cette stratégie. Les trades affichés sont simulés.">
             <span className="badge badge-simulation" style={{ fontSize: 10, padding: '2px 8px' }}>
               PAPER ONLY
             </span>

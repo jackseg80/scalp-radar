@@ -1,5 +1,10 @@
 import { useMemo } from 'react'
 
+import {
+  isStrategyAllowedBySelector,
+  isStrategyLive,
+} from '../utils/executorStatus'
+
 /**
  * Filtre les données WebSocket selon la stratégie sélectionnée.
  * Si strategyFilter est null (overview), retourne les données brutes.
@@ -39,22 +44,31 @@ export default function useFilteredWsData(wsData, strategyFilter) {
     const filteredPositions = (wsData.executor?.positions || [])
       .filter(p => p.strategy_name === strategyFilter)
 
-    // Déterminer si la stratégie sélectionnée est réellement live
-    const isStrategyLive = wsData.executor?.enabled &&
-      (wsData.executor?.selector?.allowed_strategies || []).includes(strategyFilter)
+    // Déterminer si la stratégie sélectionnée est réellement live.
+    // On se base sur l'existence d'un executor (per_strategy), pas sur le
+    // selector : celui-ci peut exclure une stratégie dont l'executor continue
+    // de passer des ordres (entrées autonomes).
+    const strategyIsLive = isStrategyLive(wsData.executor, strategyFilter)
+    const selectorAllows = isStrategyAllowedBySelector(
+      wsData.executor, strategyFilter,
+    )
 
     // Données per-strategy du backend (exchange_balance, risk_manager, executor_grid_state propres à ce sous-compte)
     const strategyExecData = wsData.executor?.per_strategy?.[strategyFilter]
 
     // Données du runner paper pour enrichir l'affichage
     const strategyData = filteredStrategies[strategyFilter]
-    const filteredExecutor = isStrategyLive
+    const filteredExecutor = strategyIsLive
       // Stratégie live : remplacer les champs agrégés par les données per-strategy du sous-compte
       ? {
           ...wsData.executor,
           positions: filteredPositions,
           exchange_balance: strategyExecData?.exchange_balance ?? wsData.executor?.exchange_balance,
           risk_manager: strategyExecData?.risk_manager ?? wsData.executor?.risk_manager,
+          selector_allowed: selectorAllows,
+          pending_entries: strategyExecData?.pending_entries ?? [],
+          pending_entry_count: strategyExecData?.pending_entry_count ?? 0,
+          pending_margin: strategyExecData?.pending_margin ?? 0,
           ...(strategyExecData?.executor_grid_state && { executor_grid_state: strategyExecData.executor_grid_state }),
         }
       // Stratégie paper : objet enrichi avec infos du runner (watched_symbols, positions, warming_up)
