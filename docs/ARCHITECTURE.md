@@ -67,9 +67,10 @@ Guide complet du flux de données au runtime. Tout est extrait du code source.
    |         |    |
    |  JSON file   DB (trades, snapshots)
    |
-   +-----------> TradeEvent → Executor → Bitget (ordres réels)
-   |
    +-----------> WebSocket /ws/live → Frontend React (3s push)
+
+  (moteur séparé, pas un TradeEvent paper)
+  DataEngine candle → Executor._on_candle() → Bitget (ordres réels)
 ```
 
 ---
@@ -358,18 +359,18 @@ Fichier : [executor.py](../backend/execution/executor.py)
 ### Flux signal → ordre Bitget
 
 ```
-Simulator → TradeEvent → executor.handle_event()
+DataEngine candle → executor._on_candle()
     |
-    +-- TradeEvent.OPEN :
-    |     +-- LiveRiskManager : pre-trade check
-    |     +-- Sécurité Stale Price : refuse si prix > 5 min (Mission 2026-03-06)
-    |     +-- _is_grid_strategy() ? dispatch grid : dispatch mono
-    |     +-- Grid : SL server-side (place/cancel sur Bitget), TP client-side (SMA dynamique)
-    |     +-- Mono : TP + SL server-side
-    |     +-- ccxt : create_order() sur Bitget mainnet
+    +-- Gate univers : per_asset + AdaptiveSelector.is_allowed()
+    +-- Indicateurs lus depuis le runner paper (get_runner_context)
+    +-- compute_grid() sur l'état live → _sync_entry_limits()
+    |     +-- Ordres limite d'entrée (annulés si niveau retiré)
+    |     +-- Fill partiel/total → _open_grid_position()
+    |           +-- Grid : SL server-side (Bitget), TP client-side (SMA dynamique)
+    |           +-- Mono : TP + SL server-side
     |
-    +-- TradeEvent.CLOSE :
-          +-- ccxt : close_position() sur Bitget
+    +-- Exit monitor → _check_grid_exit()
+          +-- TP/SL atteint → close_position()
           +-- Annuler ordres SL/TP pendants via _cancel_all_open_orders()
 ```
 
@@ -649,9 +650,11 @@ GridStrategyRunner.on_candle()
     |     +-- DB: INSERT simulation_trades (via thread)
     |     +-- check kill switch runner
     |
-    +-- _emit_event() → Executor → ccxt → Bitget (ordres réels)
+    +-- (aucun event vers l'Executor : paper et live sont séparés)
     |
     v
 StateManager (60s) → data/simulator_state.json
 WebSocket /ws/live (3s) → Frontend React
+
+  En parallèle : Executor._on_candle() → ordres Bitget (moteur live indépendant)
 ```

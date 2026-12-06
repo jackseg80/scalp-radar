@@ -2,8 +2,9 @@
 
 Sprint 12 : support grid DCA multi-niveaux (envelope_dca).
 Sprint 5b : multi-stratégie, multi-paire, adaptive selector.
-Pattern observer : reçoit les TradeEvent du Simulator via callback,
-réplique en ordres réels sur Bitget.
+Pattern autonome : évalue les entrées à chaque candle (``_on_candle``) à
+partir des indicateurs du runner paper, puis passe les ordres réels sur Bitget.
+Aucun ``TradeEvent`` paper n'est reçu du Simulator.
 
 Règle de sécurité #1 : JAMAIS de position sans SL.
 """
@@ -194,7 +195,8 @@ class Executor:
     """Exécute les ordres réels sur Bitget.
 
     Responsabilités :
-    1. Recevoir les TradeEvent du Simulator (via callback)
+    1. Évaluer les entrées à chaque candle (via ``_on_candle``), sans dépendre
+       des TradeEvent du Simulator
     2. Vérifier les pré-conditions (RiskManager + AdaptiveSelector)
     3. Passer les ordres via ccxt (entry market + SL/TP server-side)
     4. Surveiller les positions ouvertes (watchOrders + polling fallback)
