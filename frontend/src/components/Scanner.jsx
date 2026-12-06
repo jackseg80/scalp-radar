@@ -16,6 +16,7 @@ import Tooltip from './Tooltip'
 import ActivePositions from './ActivePositions'
 import CollapsibleCard from './CollapsibleCard'
 import { buildGridLookupBySymbol } from '../hooks/useFilteredWsData'
+import { getPositionCounts } from '../utils/positions'
 import { useStrategyContext } from '../contexts/StrategyContext'
 import { GRID_STRATEGIES, GRADE_ORDER, SCANNER_COLUMNS } from '../constants'
 
@@ -391,16 +392,13 @@ export default function Scanner({ wsData }) {
     )
   }
 
-  // Résumé pour ActivePositions
-  const simPositions = wsData?.simulator_positions || []
-  const execPositions = wsData?.executor?.positions || (wsData?.executor?.position ? [wsData.executor.position] : [])
-  const gridState = wsData?.grid_state || null
-  const hasGrids = gridState?.summary?.total_positions > 0
-  const monoSimPositions = simPositions.filter(p => p.type !== 'grid')
-  const hasActivePositions = monoSimPositions.length > 0 || execPositions.length > 0 || hasGrids
-  const positionsSummary = hasActivePositions
-    ? `${simPositions.length + execPositions.length} position${simPositions.length + execPositions.length > 1 ? 's' : ''}`
-    : null
+  // Résumé pour ActivePositions — live et paper séparés, gelés exclus
+  const { live, paper, frozen } = getPositionCounts(wsData)
+  const summaryParts = []
+  if (live > 0) summaryParts.push(`${live} live`)
+  if (paper > 0) summaryParts.push(`${paper} paper`)
+  if (frozen > 0) summaryParts.push(`${frozen} gelé${frozen > 1 ? 's' : ''}`)
+  const positionsSummary = summaryParts.length > 0 ? summaryParts.join(' · ') : null
 
   return (
     <>
