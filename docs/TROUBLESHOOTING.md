@@ -187,32 +187,60 @@ curl -X POST http://localhost:8000/api/executor/kill-switch/trigger \
 ### Symptôme
 Le paper affiche plus de positions que le live, ou les P&L divergent.
 
+### C'est souvent normal
+
+Depuis le commit `8a578b4`, paper et live sont **deux moteurs indépendants** :
+aucun trade paper n'est transmis à l'Executor. Les deux livres peuvent donc
+diverger légitimement :
+
+- stratégies `live_eligible: false` (`grid_multi_tf`, `grid_boltrend`, …) :
+  paper uniquement, jamais d'ordre réel ;
+- entrées live évaluées par `Executor._on_candle()`, pas par le paper : les
+  timings d'ouverture diffèrent ;
+- runner paper en kill switch : ses positions restent ouvertes mais **gelées**
+  (TP/SL inactifs), alors que le live continue.
+
+Le dashboard sépare désormais **LIVE**, **PAPER actif** et **PAPER gelé** dans
+le bandeau « Positions actives ». Un badge `GELÉ` signale les grilles dont le
+runner est `is_active = false` / `kill_switch = true`.
+
 ### Diagnostic
 
 ```bash
-# 1. Comparer les positions
-docker compose logs backend --since 5m | grep -E "(Sync|positions)" | tail -10
+# 1. Quels runners paper sont actifs / en kill switch ?
+curl -s http://localhost:8000/api/simulator/status | python3 -m json.tool
 
-# 2. Positions fantômes créées par le warm-up ?
-docker compose logs backend --since 30m | grep -E "GRID LONG level 0" | tail -10
+# 2. Positions live réelles
+curl -s http://localhost:8000/api/executor/status -H "X-API-Key: $(grep SYNC_API_KEY .env | cut -d= -f2)" | python3 -m json.tool
 
-# 3. Max grids atteint ?
+# 3. Max grids atteint côté live ?
 docker compose logs backend --since 2h | grep "max grids" | tail -5
+
+# 4. Le runner paper traite-t-il encore ses bougies ?
+docker compose logs backend --since 30m | grep -E "kill switch" | tail -10
 ```
 
-### Fix — Resynchroniser
+### Fix — ciblé, jamais global par défaut
+
+Une position paper gelée n'est pas un bug : c'est le résultat assumé d'un kill
+switch. Pour la débloquer, deux choix :
+
+1. **Laisser gelé** (recommandé si le P&L réalisé reste sous le seuil : un
+   simple reset du flag re-déclencherait le kill switch au prochain trade).
+2. **Reset ciblé du runner** (capital + P&L + positions), à froid :
 
 ```bash
-# Option douce : restart (le sync au boot nettoie les fantômes)
 docker compose stop backend
-sudo rm -f data/simulator_state.json
+# éditer data/simulator_state.json → retirer le runner concerné
+# puis éventuellement purger ses lignes dans simulation_trades
 docker compose start backend
-
-# Vérifier après 2 min
-docker compose logs backend --since 2m | grep "Sync.*terminé"
+docker compose logs backend --since 2m | grep -E "Sync|runner" | tail -10
 ```
 
-Le sync au boot injecte les positions live dans le paper et supprime les positions paper-only.
+> **Attention** : `sudo rm -f data/simulator_state.json` efface **tout** le
+> paper (tous les runners + positions + stats). À réserver à un état corrompu,
+> pas à une simple divergence d'affichage. Script dédié :
+> `scripts/reset_simulator.py` (reset global, idempotent).
 
 ---
 

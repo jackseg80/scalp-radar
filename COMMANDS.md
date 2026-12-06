@@ -403,6 +403,11 @@ uv run python -m scripts.fetch_oi --symbol SOL/USDT --timeframe 4h --force
 uv run python scripts/reset_simulator.py
 ```
 
+> **Global** : efface **tous** les runners paper (capital, P&L, positions) ainsi
+> que la table `simulation_trades`. Ne touche ni au live ni aux données WFO.
+> Un kill switch de runner laisse ses positions ouvertes mais **gelées** :
+> ne pas confondre « position gelée » et « état corrompu ».
+
 ### Lancer le serveur local (dev)
 ```powershell
 .\dev.bat

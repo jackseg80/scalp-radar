@@ -862,7 +862,8 @@ Workflow A/B test — on isole l'impact d'une seule variable :
 | **Pull / Pullback** | Recul temporaire du prix dans le sens opposé au trend. Opportunité d'entrée en trend following |
 | **Level** | Un niveau individuel dans la grille. Level 0 = le plus proche de la moyenne, Level N = le plus éloigné |
 | **Force-close** | Fermeture immédiate de toutes les positions (ex: flip de direction EMA ou Supertrend) |
-| **Kill switch** | Mécanisme de protection : arrêt automatique si perte > X% du capital |
+| **Kill switch** | Mécanisme de protection : arrêt automatique si perte > X% du capital. **N'entraîne pas de liquidation** : les positions paper déjà ouvertes restent gelées (TP/SL inactifs) jusqu'à une intervention explicite |
+| **Position gelée** | Position paper d'un runner arrêté par kill switch (`is_active = false`). Elle reste ouverte et persistée mais n'est plus gérée. Affichée `GELÉ` dans le dashboard |
 | **WFO** | Walk-Forward Optimization — optimisation des paramètres sur fenêtres glissantes IS/OOS |
 | **IS / OOS** | In-Sample (entraînement) / Out-of-Sample (validation). L'OOS simule des conditions futures |
 | **ATR** | Average True Range — mesure de volatilité basée sur les highs/lows/closes |

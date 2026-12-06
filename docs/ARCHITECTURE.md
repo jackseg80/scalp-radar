@@ -97,7 +97,8 @@ Le démarrage est orchestré par `lifespan()` dans [server.py](../backend/api/se
    7c. Executor(config, risk_mgr, notifier, selector)
    7d. state_manager.load_executor_state() → restore
    7e. executor.start(), selector.start()
-   7f. simulator.set_trade_event_callback(executor.handle_event)
+   (pas de callback paper → live : les entrées live sont évaluées
+    indépendamment par Executor._on_candle())
 8. Watchdog           → watchdog.start() (checks 30s)
 9. Heartbeat          → heartbeat.start() (Telegram toutes les heures)
 10. notifier.notify_startup(strategies)
@@ -229,12 +230,15 @@ _dispatch_candle(symbol, timeframe, candle)
     +-- Pour chaque runner :
     |       runner.on_candle(symbol, timeframe, candle)
     |       |
-    |       +-- Drain pending_events → Executor callback
     |       +-- Drain journal_events → DB
     |       +-- Détection collision (même symbol, runners différents)
     |
     +-- Snapshot capital + check kill switch global
 ```
+
+**Aucun TradeEvent paper n'est transmis à l'Executor** depuis le commit
+`8a578b4` : le paper et le live sont deux moteurs indépendants. Le paper
+alimente seulement les indicateurs/contextes lus par l'Executor et le dashboard.
 
 ### GridStrategyRunner.on_candle() — le coeur du système
 
@@ -309,6 +313,41 @@ Deux niveaux :
 - **Global** : drawdown fenêtre glissante > `global_max_loss_pct` sur `global_window_hours` → tous les runners stoppés, alerte Telegram
 
 Grace period : pas de check global pendant 1h après la fin du warm-up.
+
+**Un kill switch de runner n'est pas une liquidation.** Il passe le runner en
+`is_active = false` : `on_candle()` ne traite plus les entrées ni les TP/SL, il
+met seulement à jour les indicateurs. Les positions déjà ouvertes (surtout les
+grilles multi-niveaux) restent donc ouvertes et persistées dans
+`data/simulator_state.json` jusqu'à une intervention explicite. Le dashboard
+les affiche comme **gelées** (voir § 3bis).
+
+### 3bis. Paper et Live : deux moteurs indépendants
+
+Depuis le commit `8a578b4`, **aucun `TradeEvent` paper n'est transmis à
+l'Executor**. Les deux moteurs tournent en parallèle :
+
+| | Paper (Simulator) | Live (Executor) |
+|---|---|---|
+| Capital | virtuel (`simulator_state.json`) | réel Bitget (`executor_state.json`) |
+| Entrées | `GridStrategyRunner.on_candle()` | `Executor._on_candle()` (évaluation autonome) |
+| Sorties | TP/SL simulés | ordres réels (SL serveur, TP client) |
+| Kill switch | par runner / global paper | par runner / global live |
+
+Conséquences pour l'affichage et le diagnostic :
+
+- Un runner paper peut être arrêté alors que le live continue (et inversement) :
+  la pastille « live » du dashboard se base donc sur les **executors réels**
+  (`executor.per_strategy`), jamais sur `selector.allowed_strategies`.
+- L'`AdaptiveSelector` reste un **gate d'exécution** : `Executor._on_candle()`
+  rejette toute stratégie/symbole non autorisé. Un kill switch *paper* peut
+  donc couper les **nouvelles entrées** live de la même stratégie, sans annuler
+  les ordres déjà en attente sur l'exchange. À l'inverse, une stratégie peut
+  être hors sélection tout en gardant des positions live ouvertes : c'est
+  pourquoi l'affichage ne doit pas déduire le live du selector.
+- Le bandeau « Positions actives » sépare **LIVE**, **PAPER actif** et
+  **PAPER gelé** (runner `is_active = false` ou `kill_switch = true`), avec un
+  filtre d'affichage `Tout / Live / Paper`. Les positions gelées ne sont pas
+  comptées comme actives.
 
 ---
 
@@ -537,7 +576,7 @@ Fichier : [websocket_routes.py](../backend/api/websocket_routes.py)
 | Scanner | prices, strategies, grid_state |
 | GridDetail | grid_state (niveaux, TP/SL, P&L par symbol) |
 | EquityCurve | equity snapshots (endpoint REST) |
-| ActivePositions | simulator_positions |
+| ActivePositions | grid_state (live + paper + paper gelé), simulator_positions, executor.positions |
 | ArenaRanking | ranking |
 | HeatmapChart | wfo_combo_results (endpoint REST) |
 | PortfolioPage | portfolio_backtests (endpoint REST) |

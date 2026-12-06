@@ -3164,6 +3164,7 @@ Plan :
 - **Sécurité** : endpoints executor protégés par API key, async I/O StateManager, buffer candles DataEngine, bypass selector configurable au boot, filtre per_asset strict (assets non validés WFO rejetés)
 - **Balance refresh** : solde exchange mis à jour toutes les 5 min, refresh manuel POST /api/executor/refresh-balance, alerte si variation >10%
 - **Frontend complet** : 7 pages (Scanner, **Stratégies**, Recherche, Explorer, Portfolio, Journal, Logs) + barre navigation stratégie (Overview/grid_atr/grid_boltrend) avec persistance localStorage + sidebar isolée par stratégie (Executor, EquityCurve) + **3 tutoriels interactifs** (Grid ATR avec sliders, Grid BolTrend 8 étapes + sliders, Comparateur Envelope DCA vs Grid ATR) + **Overview Dashboard enrichi** (Sprint 63a : KPI cards, EnhancedEquityCurve Recharts, DrawdownChart, Top/Bottom assets, Regime, Activité) + **Sprint 63b** : overlay Paper vs Live (normalisé % return, Recharts) + historique alertes Telegram (table `telegram_alerts`, filtre type/stratégie, UI JournalPage)
+- **Paper vs Live (UI)** : moteurs indépendants, statut live dérivé des executors réels ; bandeau Positions actives séparé **LIVE / PAPER actif / PAPER gelé** (kill switch), badge `GELÉ`, filtre `Tout / Live / Paper`, compteurs distincts
 - **Log Viewer** : mini-feed sidebar WARNING/ERROR temps réel (WS) + onglet terminal Linux complet (polling HTTP, filtres, auto-scroll)
 - **Benchmark WFO** : 200 combos × 5000 candles = 0.18s (0.17-0.21ms/combo), numba cache chaud
 - **Sprint 35** : `scripts/stress_test_leverage.py` — 20 backtests (2 stratégies × 4 leverages × 2-3 fenêtres), KS désactivé (99%), analyse KS a posteriori à 30%/45%/60%, Calmar ratio, recommandation automatique, CSV `data/stress_test_results.csv`. Pas de tests unitaires (script de benchmark).
@@ -3892,6 +3893,48 @@ Les stratégies viables (`grid_atr`, `grid_multi_tf`, `grid_boltrend`) partagent
 ---
 
 ## AUDITS TECHNIQUES RÉCENTS
+
+### Séparation Paper / Live — Affichage & Diagnostic (06 déc. 2026) ✅
+
+**Contexte** : le dashboard affichait 5 positions actives alors que le live
+n'en avait aucune, ce qui laissait croire que le paper pilotait le live.
+
+**Constat** :
+- Paper et live sont **deux moteurs indépendants** depuis `8a578b4` : aucun
+  `TradeEvent` paper n'est transmis à l'Executor.
+- Les 5 positions venaient des grilles `grid_atr` paper, **gelées** par le kill
+  switch (-25,08 %) : `is_active = false`, `kill_switch = true`, TP/SL non
+  traités, positions persistées dans `data/simulator_state.json`.
+- `AdaptiveSelector.is_allowed()` reste un **gate d'exécution** dans
+  `Executor._on_candle()` (un kill switch *paper* coupe donc les nouvelles
+  entrées live de la même stratégie), mais il ne doit pas servir à déduire
+  l'état live : des positions live peuvent rester ouvertes hors sélection.
+- La pastille « live » se basait à tort sur `selector.allowed_strategies`.
+
+**Correctifs UI** (commit `9b00dd9`) :
+- `frontend/src/utils/executorStatus.js` : statut live dérivé des executors
+  réels (`executor.per_strategy`).
+- `ExecutorPanel`, `StrategyBar`, `JournalPage`, `OverviewPage`,
+  `useFilteredWsData` : filtrage live basé sur les executors.
+- `ExecutorPanel` : executors live, ordres en attente, marge engagée, alerte
+  si une stratégie live est hors sélection adaptive.
+- `frontend/src/utils/positions.js` + `ActivePositions` : séparation
+  **LIVE / PAPER actif / PAPER gelé**, badge `GELÉ`, filtre
+  `Tout / Live / Paper` (localStorage), compteurs distincts dans le Scanner.
+- Les positions gelées ne sont plus comptées comme actives.
+
+**Décisions** :
+- Aucun état paper/live, aucun ordre et aucun backend modifié pour ce fix.
+- Un kill switch de runner **ne liquide pas** les positions : elles restent
+  ouvertes jusqu'à une intervention explicite.
+- Pas de reset du kill switch paper `grid_atr` : P&L réalisé à -412,85 USDT,
+  le seuil se re-déclencherait au prochain trade clôturé.
+
+**Docs** : `ARCHITECTURE.md` (§ 3bis Paper/Live), `TROUBLESHOOTING.md`
+(section divergence paper/live), `STRATEGIES.md` (glossaire kill switch /
+position gelée).
+
+---
 
 ### Audit & Optimisation (06 Mars 2026) ✅
 
